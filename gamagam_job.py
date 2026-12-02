@@ -137,7 +137,7 @@ def main() -> int:
         src = irina_report(y, m, tmp)
         fixes = apply_overrides(s, y, m, src)
         daily_job._download(s, tmpl_id, f"{tmp}/tmpl.xlsx")
-        dr_id = find_by_name(s, f"@가마감용 DailyReport_{y}_HAS.xlsx", DR_FOLDER)
+        dr_id = daily_job.find_dr(s, "HAS", y)[0]
         daily_job._download(s, dr_id, f"{tmp}/dr.xlsx")
         drs = h.read_daily_sheet(f"{tmp}/dr.xlsx", dr.sheet_name(y, m, "HAS"))
         got = daily_job.latest_attachment(y, m, f"Daily Report {y}.{m:02d} (HAS)", f"{tmp}/cash.xlsx")

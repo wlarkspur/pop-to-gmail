@@ -1,7 +1,7 @@
 """가마감용 Daily Report: Irina 월말 Cash Daily Report(일별 시트)를 모아 가마감용 파일에 그달 시트를 추가.
 
 - 원자료: 'Daily Report YYYY.MM (HAS).xlsx' (일자별 시트 '01'~'30', Incoming/Outgoing 구간)
-- 결과: '@가마감용 DailyReport_YYYY.MM.xlsx' = 지난달 파일 + 맨 앞에 'YY DD MM' 시트 (직전 달 시트를 복사해 양식, 수식 유지)
+- 결과: '@가마감용 DailyReport_YYYY.MM_법인.xlsx' = 지난달 파일 + 맨 앞에 'YY DD MM' 시트 (직전 달 시트를 복사해 양식, 수식 유지)
   Incoming: B(금액) D(내용) / Outgoing: F(금액) H(내용) I(분류) / K47~ 입금 내용별 합계 목록
 - 출금 분류는 지난 시트들의 같은 내용 분류를 따르고, 처음 보는 내용은 '확인 필요'로 돌려줌
 - 검증: 원자료 일별 시트 Total 합 = 옮긴 합계, 시작 잔액 + 입금 - 출금 = 월말 잔액

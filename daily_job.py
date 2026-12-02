@@ -15,6 +15,7 @@ import email.header
 import imaplib
 import json
 import os
+import re
 import sys
 import tempfile
 from email.utils import parsedate_to_datetime
@@ -25,10 +26,10 @@ from pop2gmail import _imap_quote, gmail_folders
 
 KLD = dt.timezone(dt.timedelta(hours=2))
 AUTO_FOLDER = "1Dssop-HfJKQb-qJVYL4_KNmEQ5JHPBt-"  # 업무 자동화 (daily_overrides.json = 사용자가 정한 분류, 이름으로 찾음)
-TARGET = {  # 법인: (드라이브 폴더, 연도별 파일 이름, 원자료 첨부 이름, 처음 보는 출금의 임시 분류)
-    "HAS": ("1kPGUNCzZSoH6Q2M-lDcoKfgj_R9xqwF_", "@가마감용 DailyReport_{y}_HAS.xlsx",
+TARGET = {  # 법인: (드라이브 폴더, 파일 이름 끝 표시, 원자료 첨부 이름, 처음 보는 출금의 임시 분류)
+    "HAS": ("1kPGUNCzZSoH6Q2M-lDcoKfgj_R9xqwF_", "HAS",
             lambda y, m: f"Daily Report {y}.{m:02d} (HAS)", "잡비"),
-    "YSKD": ("1_zBWBXDD9cZJBoCxKfjWiVB2YfrS2lDy", "@가마감용 DailyReport_{y}_YSKD.xlsx",
+    "YSKD": ("1_zBWBXDD9cZJBoCxKfjWiVB2YfrS2lDy", "YSKD",
              lambda y, m: f"Daily Report {m:02d}.{y} YSKD", "기타"),
 }
 
@@ -69,6 +70,28 @@ def find_file(s, folder: str, name: str):
     return f[0]["id"] if f else None
 
 
+def dr_name(ent: str, y: int, m: int) -> str:
+    """가마감용 파일 이름에 마지막으로 넣은 달을 표시 (사용자 원래 양식 '@가마감용 DailyReport_2026.09.xlsx'와 같게)."""
+    return f"@가마감용 DailyReport_{y}.{m:02d}_{ent}.xlsx"
+
+
+def find_dr(s, ent: str, y: int):
+    """그해 가마감용 파일 (id, 이름). 서비스 계정은 새 파일을 못 만들어서 한 파일에 달마다 시트를 더하고 이름의 달만 바꿈.
+    이름: '@가마감용 DailyReport_YYYY.MM_법인.xlsx' (예전 이름 '..._YYYY_법인.xlsx'도 찾음)."""
+    folder = TARGET[ent][0]
+    r = s.get(fx_job.API, params={"q": f"'{folder}' in parents and trashed = false and name contains '가마감용 DailyReport_{y}'",
+                                  "fields": "files(id,name)", "supportsAllDrives": "true", "includeItemsFromAllDrives": "true"})
+    r.raise_for_status()
+    pat = re.compile(rf"^@가마감용 DailyReport_{y}(?:\.(\d{{2}}))?_{ent}\.xlsx$")
+    hits = [(int(mm.group(1) or 0), f["id"], f["name"]) for f in r.json()["files"] if (mm := pat.match(f["name"]))]
+    return max(hits)[1:] if hits else (None, None)
+
+
+def rename(s, fid: str, name: str):
+    r = s.patch(f"{fx_job.API}/{fid}", params={"supportsAllDrives": "true"}, json={"name": name})
+    r.raise_for_status()
+
+
 def _download(s, fid, path):
     r = s.get(f"{fx_job.API}/{fid}", params={"alt": "media", "supportsAllDrives": "true"})
     r.raise_for_status()
@@ -83,11 +106,13 @@ def _upload(s, fid, path):
 
 
 def run(ent: str, y: int, m: int, s, overrides: dict) -> list[str]:
-    folder, fname, base, fallback = TARGET[ent]
-    name = fname.format(y=y)
-    fid = find_file(s, folder, name)
+    folder, _, base, fallback = TARGET[ent]
+    fid, old = find_dr(s, ent, y)
     if not fid:
-        return [f"[{ent}] 드라이브에 '{name}' 파일이 없음 - 새해 파일은 처음 한 번 만들어 둬야 함 (Claude에게 요청)"]
+        return [f"[{ent}] 드라이브에 '@가마감용 DailyReport_{y}..._{ent}.xlsx' 파일이 없음 - 새해 파일은 처음 한 번 만들어 둬야 함 (Claude에게 요청)"]
+    name = dr_name(ent, y, m)
+    om = re.search(r"_\d{4}\.(\d{2})_", old)
+    newer = not om or int(om.group(1)) < m  # 지난 달을 다시 돌릴 때는 이름을 앞 달로 되돌리지 않음
     with tempfile.TemporaryDirectory() as tmp:
         # 메일에 없는 달(예: 회사메일 복사 시작 전)은 Claude가 정리해 둔 드라이브 원자료(JSON)를 씀
         jid = find_file(s, AUTO_FOLDER, f"daily_source_{y}-{m:02d}_{ent}.json")
@@ -110,6 +135,8 @@ def run(ent: str, y: int, m: int, s, overrides: dict) -> list[str]:
         if sheet not in names and dr.sheet_name(py, pm, ent) not in names and m != 1:
             return [f"[{ent}] 직전 달 '{dr.sheet_name(py, pm, ent)}' 시트가 없어 대기 - 직전 달 원자료를 먼저 넣어야 함 (확인 필요)"]
         if sheet in names:
+            if newer:
+                rename(s, fid, name)
             return [f"[{ent}] '{sheet}' 시트가 이미 있음 - 건너뜀" + (" (단, 월초에 정정본이 왔으니 확인 필요)" if corrected else "")]
         src = jsrc or dr.parse_source(f"{tmp}/src.xlsx")
         if not all(src["checks"].values()):
@@ -127,6 +154,8 @@ def run(ent: str, y: int, m: int, s, overrides: dict) -> list[str]:
         if not (v["입금 합계 일치"] and v["출금 합계 일치"]) or v["분류 빈 칸 행"] or v["목록에 없는 분류 행"]:
             return [f"[{ent}] 결과 검증 실패 {v} - 파일 안 바꿈, 확인 필요"]
         _upload(s, fid, f"{tmp}/out.xlsx")
+        if newer:
+            rename(s, fid, name)  # 파일 이름에 이번 달 표시
         import tg
         tg.send_file(f"{tmp}/out.xlsx", f"📅 [{ent}] 가마감용 Daily Report '{sheet}' 시트 추가", name=name)
     lines = [f"[{ent}] '{name}'에 '{sheet}' 시트 추가 (원자료 {when.astimezone(KLD):%m/%d %H:%M} 받은 메일"
