@@ -202,8 +202,14 @@ def sheet_paths(z: zipfile.ZipFile) -> tuple[list[str], list[str]]:
     wb = z.read("xl/workbook.xml").decode("utf-8")
     rels = z.read("xl/_rels/workbook.xml.rels").decode("utf-8")
     names, paths = [], []
-    for n, rid in re.findall(r'<sheet name="([^"]+)"[^>]*r:id="(rId\d+)"', wb):
-        t = re.search(r'Id="%s"[^>]*Target="([^"]+)"' % rid, rels).group(1).lstrip("/")
+    for tag in re.findall(r"<sheet\b[^>]*>", wb):  # 속성 순서는 저장한 프로그램마다 다름
+        n = re.search(r'\bname="([^"]+)"', tag)
+        rid = re.search(r'\br:id="(rId\d+)"', tag)
+        if not (n and rid):
+            continue
+        n, rid = n.group(1), rid.group(1)
+        t = (re.search(r'<Relationship [^>]*Id="%s"[^>]*Target="([^"]+)"' % rid, rels) or
+             re.search(r'<Relationship [^>]*Target="([^"]+)"[^>]*Id="%s"' % rid, rels)).group(1).lstrip("/")
         names.append(unescape(n))
         paths.append(t if t.startswith("xl/") else "xl/" + t)
     return names, paths
