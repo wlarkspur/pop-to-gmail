@@ -174,6 +174,21 @@ drive = FakeDrive(q, {}, []); fx_job.drive = lambda: drive; nq.process()
 assert drive.queue["notices"][0]["status"] == "wrong_password" and not SMTP_LOG, "텔레그램 입력은 봇 토큰 HMAC만 인정"
 print("텔레그램 입력에 sha256 hash를 넣으면 거부 (봇 토큰 HMAC만 인정)")
 os.environ.pop("TG_CONFIRM", None); os.environ.pop("TG_CANCEL", None); os.environ.pop("TG_TOKEN", None)
+# 제어판과 텔레그램 양쪽에서 승인해도 한 번만 발송 (같은 실행 안에서도, 다음 실행에서도)
+import hmac as _h2
+SMTP_LOG.clear()
+os.environ["TG_TOKEN"] = "123:test-token"
+_k, _ts = "salary-20261110", "1793630000900"
+os.environ["TG_CONFIRM"] = f"{_k}|{_ts}|" + _h2.new(b"123:test-token", f"notice|pw-정답|{_k}|{_ts}".encode(), hashlib.sha256).hexdigest()
+q = {"notices": [{"key": _k, "title": "x", "created": "-", "status": "pending", "test": False,
+                  "summary": [], "mails": copy.deepcopy(MAILS), "history": []}], "processed": []}
+drive = FakeDrive(q, {"c1": confirm(_k, "pw-정답")}, []); fx_job.drive = lambda: drive; nq.process()
+n1 = len([x for x in SMTP_LOG if x[0] == "send"])
+drive.confirms = {"c2": confirm(_k, "pw-정답", ts="1793630001000")}; nq.process()  # 다음 실행: 늦게 들어온 승인
+n2 = len([x for x in SMTP_LOG if x[0] == "send"])
+assert n1 == 3 and n2 == 3 and drive.queue["notices"][0]["status"] == "sent", (n1, n2)
+print("제어판 + 텔레그램 동시 승인, 발송 뒤 또 승인 -> 3통만 발송 (중복 없음)")
+os.environ.pop("TG_CONFIRM", None); os.environ.pop("TG_TOKEN", None)
 # 중간에 끊겨도 보낸 통은 기록되고, 다시 승인하면 안 보낸 통만 보냄
 import salary_notice as _sn
 _orig = _sn._send_company

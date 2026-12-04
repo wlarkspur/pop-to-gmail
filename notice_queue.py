@@ -124,7 +124,7 @@ def _track(q: dict, host: str, ok: bool) -> str | None:
     return None
 
 
-def _deliver(n: dict) -> str:
+def _deliver(n: dict, on_sent=None) -> str:
     """승인된 진짜 항목 발송. 보낸 통은 sent_idx에 기록해서 다시 시도해도 중복 발송 없음.
     서버 연결 오류(일시적)면 상태를 retry로 두고 다음 실행 때 자동으로 다시 보냄 (비밀번호 다시 안 물음)."""
     import salary_notice
@@ -135,6 +135,8 @@ def _deliver(n: dict) -> str:
                 continue
             salary_notice._send_company(m)
             sent.append(i)
+            if on_sent:
+                on_sent()  # 한 통 보낼 때마다 바로 드라이브에 기록 (중간에 실행이 죽어도 보낸 통은 다시 안 보냄)
         n["status"] = "sent"
         return f"{len(n['mails'])}통 발송 완료 (본인 회사 주소)" + (f" - 자동 재시도 {n['retries']}번째에 성공 ({runner_host()} 서버)" if n.get("retries") else "")
     except Exception as e:  # noqa: BLE001
@@ -181,7 +183,7 @@ def process() -> str:
             n["history"].append(f"{_now()} 자동 재시도 중 승인 취소 - 발송 멈춤")
             changed = True
             continue
-        msg = _deliver(n)
+        msg = _deliver(n, lambda: save(s, q))
         warn = _track(q, runner_host(), n["status"] == "sent")
         if warn:
             tg.send(warn)
@@ -224,7 +226,8 @@ def process() -> str:
         if not n:
             continue
         if n.get("status") == "sent":
-            n["history"].append(f"{_now()} 이미 발송된 건이라 무시")
+            n["history"].append(f"{_now()} 이미 발송된 건이라 무시 ({c.get('via', '제어판')} 승인)")
+            done.append((n, f"이미 발송된 건이라 다시 보내지 않음 ({c.get('via', '제어판')}에서 들어온 승인 무시)"))
             continue
         if not password:
             n["status"], msg = "error", "서버에 비밀번호(NOTICE_PASSWORD)가 설정되지 않음"
@@ -241,7 +244,7 @@ def process() -> str:
             n["retries"] = 0
             import time
             n["retry_since"] = int(time.time() * 1000)
-            msg = _deliver(n)
+            msg = _deliver(n, lambda: save(s, q))
             warn = _track(q, runner_host(), n["status"] == "sent")
             if warn:
                 tg.send(warn)
@@ -257,7 +260,7 @@ def process() -> str:
                 lines.append(f"- {m['name']}: {m['subject']} / 받는 사람 {to}" + (f" / 참조 {cc}" if cc else ""))
         if PANEL_URL:
             lines += ["", f"제어판: {PANEL_URL}"]
-        tag = {"sent": "발송 완료", "test_ok": "테스트 확인", "wrong_password": "비밀번호 틀림"}.get(n["status"], "오류")
+        tag = "중복 승인 무시" if msg.startswith("이미 발송된") else {"sent": "발송 완료", "test_ok": "테스트 확인", "wrong_password": "비밀번호 틀림"}.get(n["status"], "오류")
         fx_job.mail(f"[제어판] {n['title']} - {tag}", "\n".join(lines))
     return "; ".join(f"{n['key']}: {msg}" for n, msg in done) or "처리할 승인 요청 없음"
 
