@@ -109,7 +109,8 @@ def _addr_html(lst):
 
 def _send_company(m: dict, test: bool = False):
     """회사 메일 서버로 1통 발송. test=True면 받는 사람을 무조건 본인(보내는 사람 주소) 하나로 고정
-    (헤더뿐 아니라 실제 전송 대상 목록도 본인만), 제목에 [테스트], 본문 맨 위에 원래 받는 사람/참조를 적는다."""
+    (헤더뿐 아니라 실제 전송 대상 목록도 본인만), 제목에 [테스트], 본문 맨 위에 원래 받는 사람/참조를 적는다.
+    실제 발송 때는 본인(보내는 사람)을 숨은참조로 넣어 본인 메일함에도 기록이 남게 함."""
     FROM = config()["from"]
     msg = EmailMessage()
     msg["From"] = FROM
@@ -128,6 +129,8 @@ def _send_company(m: dict, test: bool = False):
             msg["Cc"] = _addr(m["cc"])
         msg["Subject"] = m["subject"]
         to_addrs = [a for _, a in m["to"]] + [a for _, a in m["cc"]]
+        if FROM.lower() not in (a.lower() for a in to_addrs):
+            to_addrs.append(FROM)  # 숨은참조로 본인에게도: 헤더에는 안 적고 전송 대상에만 넣음 (받는 사람에게는 안 보임)
     msg["Message-ID"] = make_msgid(domain="youngsan.com")
     msg.set_content("HTML 메일입니다.")
     msg.add_alternative(f"<html><body>{html}</body></html>", subtype="html")
