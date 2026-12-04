@@ -145,6 +145,32 @@ def replace_pictures(src: str, dst: str, sheet: str, pngs: list[bytes]):
                     zout.writestr(item, zin.read(item.filename), compress_type=item.compress_type)
 
 
+def remove_pictures(src: str, dst: str, sheet: str) -> int:
+    """시트에 붙은 그림(사진)만 빼고 나머지(셀, 서식, 다른 도형)는 그대로. 뺀 그림 수를 돌려줌.
+    그림 파일 자체는 남아도 엑셀은 문제 없이 열림 (어디에도 표시되지 않음)."""
+    with zipfile.ZipFile(src) as zin:
+        spath = _sheet_path(zin, sheet)
+        rp = spath.replace("worksheets/", "worksheets/_rels/") + ".rels"
+        srels = zin.read(rp).decode("utf-8") if rp in zin.namelist() else ""
+        d = re.search(r'Type="[^"]*/drawing" Target="([^"]+)"', srels) or re.search(r'Target="([^"]+)"[^>]*Type="[^"]*/drawing"', srels)
+        if not d:
+            import shutil
+            shutil.copyfile(src, dst)
+            return 0
+        dpath = "xl/" + d.group(1).replace("../", "")
+        dxml = zin.read(dpath).decode("utf-8")
+        anchors = [a for a in re.finditer(r"<xdr:(twoCellAnchor|oneCellAnchor|absoluteAnchor)\b.*?</xdr:\1>", dxml, re.S)
+                   if "<xdr:pic>" in a.group(0)]
+        new_xml = dxml
+        for a in reversed(anchors):
+            new_xml = new_xml[:a.start()] + new_xml[a.end():]
+        with zipfile.ZipFile(dst, "w") as zout:
+            for item in zin.infolist():
+                data = new_xml.encode("utf-8") if item.filename == dpath else zin.read(item.filename)
+                zout.writestr(item, data, compress_type=item.compress_type)
+    return len(anchors)
+
+
 def focus_xml(workbook_xml: str, sheet_xmls: dict, sheet_order: list, sheet_path: str, cell: str):
     """xlsx: 파일을 열면 sheet_path 시트의 cell이 선택돼 보이게.
     sheet_xmls = {경로: xml} (모든 시트), sheet_order = 탭 순서대로 경로. 바뀐 것만 dict로 돌려준다."""

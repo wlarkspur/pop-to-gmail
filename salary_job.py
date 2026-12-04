@@ -105,7 +105,7 @@ def _col(c: str, k: int) -> str:
     return chr(ord(c) + k)
 
 
-def write_pay_xlsx(src, dst, rate: dt.date, usd, cny, year: int, shots: dict | None) -> dict:
+def write_pay_xlsx(src, dst, rate: dt.date, usd, cny, year: int) -> dict:
     """급여 정리 xlsx '환율' 시트: USD/RUB, CNY/RUB 블록 (머리글 행 = 표 이름 행, 값 = 다음 행)."""
     import openpyxl  # 위치 찾기만 (쓰기는 xlsx_patch)
     from xlsx_patch import read_values, set_cells
@@ -137,14 +137,11 @@ def write_pay_xlsx(src, dst, rate: dt.date, usd, cny, year: int, shots: dict | N
     if all((now[k] == v) if isinstance(v, str) else (now[k] is not None and abs(now[k] - v) < 1e-9) for k, v in values.items()):
         return {"상태": "이미 기록됨", "위치": where}
     set_cells(src, dst + ".1", "환율", values, cached)
-    if shots:
-        from xlsx_patch import replace_pictures
-        replace_pictures(dst + ".1", dst + ".2", "환율", [shots["USD"], shots["CNY"]])  # 왼쪽 USD, 오른쪽 CNY
-        os.remove(dst + ".1")
-        os.replace(dst + ".2", dst + ".1")
-        where += ", 캡처 2장 교체"
-    else:
-        where += ", 캡처 실패 - 그림은 이전 것 그대로"
+    # x-rates 캡처는 넣지 않음 (2026-12 사이트 화면이 바뀌어 캡처가 깨짐, 사용자 요청으로 그림 자리는 빈칸)
+    from xlsx_patch import remove_pictures
+    if remove_pictures(dst + ".1", dst + ".2", "환율"):
+        where += ", 이전 캡처 그림 뺌"
+    os.replace(dst + ".2", dst + ".1")
     from xlsx_patch import focus
     focus(dst + ".1", dst, "환율", d(3, ur + 1))  # 열면 '환율' 시트 USD 급여환율 칸
     os.remove(dst + ".1")
@@ -233,16 +230,7 @@ def main() -> int:
         if created:
             notes.append(f"새 급여 파일 생성: {pname} (전년 파일 복사)")
         _download(s, pid, f"{tmp}/pay.xlsx")
-        try:
-            import xrates_shot
-            shots = xrates_shot.capture(("USD", "CNY"), rate.year)
-        except Exception as e:  # noqa: BLE001
-            print(f"캡처 실패: {e}")
-            shots = None
-        res = write_pay_xlsx(f"{tmp}/pay.xlsx", f"{tmp}/pay_out.xlsx", rate, rates["USD"], rates["CNY"], year, shots)
-        if shots and os.environ.get("DRY_RUN") == "1":
-            for k, v in shots.items():
-                open(f"shot_{k}.png", "wb").write(v)
+        res = write_pay_xlsx(f"{tmp}/pay.xlsx", f"{tmp}/pay_out.xlsx", rate, rates["USD"], rates["CNY"], year)
         if res["상태"] == "기록":
             _upload(s, pid, f"{tmp}/pay_out.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
             import tg
