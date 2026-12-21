@@ -148,11 +148,11 @@ def main() -> int:
         old = openpyxl.load_workbook(f"{tmp}/tmpl.xlsx")[h.S61]["J8"].value
 
         b = h.Book(f"{tmp}/tmpl.xlsx")
-        h.fill_153(b, src["monthly"], m)
+        n153 = h.fill_153(b, src["monthly"], m)
         h.fill_fs(b, src["fs"])
         h.fill_rates(b, y, m, j8, avg)
         h.fill_cashflow(b, m, old, j8, drs, FEE_CAT)
-        notes = list(fixes)
+        notes = list(fixes) + n153
         if acc:
             g = lambda k: round(next((v for n, v in acc.items() if k in n.upper()), 0), 2)
             spb = g("SPB")

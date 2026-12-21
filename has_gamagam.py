@@ -100,16 +100,28 @@ def _num(v):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
-def fill_153(b: Book, monthly: str, m: int):
+def fill_153(b: Book, monthly: str, m: int) -> list[str]:
+    """당월 열을 채우고, 전월 열도 monthly의 정정분으로 다시 맞춤 (Irina가 전월 수치를 고쳐 보내는 경우). 바뀐 전월 칸은 알림."""
     ws = openpyxl.load_workbook(monthly, data_only=True).worksheets[0]
     if str(ws.cell(4, 6 + m).value or "").strip()[:3].lower() != calendar.month_abbr[m].lower():
         raise RuntimeError(f"monthly {col(6 + m)}4 머리글이 {calendar.month_abbr[m]}가 아님")
-    tc = col(5 + m)
-    for src, dst in MONTHLY_TO_153.items():
-        ref = f"{tc}{dst}"
-        if b.is_formula(S153, ref):
-            continue
-        b.set(S153, ref, _num(ws.cell(src, 6 + m).value))
+    notes = []
+    for mm in ([m - 1] if m > 1 else []) + [m]:
+        tc = col(5 + mm)
+        for src, dst in MONTHLY_TO_153.items():
+            ref = f"{tc}{dst}"
+            if b.is_formula(S153, ref):
+                continue
+            new = _num(ws.cell(src, 6 + mm).value)
+            if mm != m:
+                old = _num(b.value(S153, ref)) if not isinstance(b.value(S153, ref), str) else \
+                    (float(b.value(S153, ref)) if str(b.value(S153, ref)).replace(".", "", 1).replace("-", "", 1).isdigit() else None)
+                if abs((old or 0) - (new or 0)) < 0.005:
+                    continue
+                label = b.value(S153, f"E{dst}") or b.value(S153, f"D{dst}") or ""
+                notes.append(f"15-3 {ref} ({str(label).strip()}) 전월 {old or 0:,.2f} -> {new or 0:,.2f} (monthly 정정분 반영)")
+            b.set(S153, ref, new)
+    return notes
 
 
 def fill_fs(b: Book, fs: str):
@@ -141,7 +153,7 @@ def _r2(x) -> float:
     return float(Decimal(str(x)).quantize(Decimal("0.01"), ROUND_HALF_UP))
 
 
-INCOME_ROW = [("deposit interest", 11), ("hyundai", 15), ("elias", 17), ("youngsan kld", 16),
+INCOME_ROW = [("deposit interest", 11), ("receipt of funds from spb", 11), ("hyundai", 15), ("elias", 17), ("youngsan kld", 16),
               ("interest-free loan", 16)]  # 나머지 입금은 18행(기타)
 
 
@@ -238,35 +250,81 @@ def fill_ostatki(b: Book, ost: dict, y: int, m: int) -> list[str]:
             pp["T"] = (ws.cell(r, 9).value, ws.cell(r + 1, 9).value)
         if "M7392USK" in g:
             pp["USK"] = (ws.cell(r, 9).value, ws.cell(r + 1, 9).value)
-    b.set(S14, "H10", pp["T"][0])
-    b.set(S14, "H11", pp["USK"][0])
-    if b.value(S14, "X10") not in (pp["T"][1], str(pp["T"][1])):
-        b.set(S14, "X10", pp["T"][1])
-    x11 = b.value(S14, "X11")
-    if float(x11 or 0) != float(pp["USK"][1] or 0):
-        notes.append(f"14번 X11 수량 {x11} ≠ Остатки {pp['USK'][1]} (양식 값 유지, 확인 필요)")
+    # 폴리프로필렌: H(기초)는 연초 값이라 양식 그대로, T(출고) = 기초 - Остатки 기말 금액, X(재고 수량) = Остатки 수량
+    for row, k in ((10, "T"), (11, "USK")):
+        opening = float(b.value(S14, f"H{row}") or 0)
+        b.set(S14, f"T{row}", round(opening - float(pp[k][0]), 2))
+        b.set(S14, f"X{row}", pp[k][1])
+        if opening < float(pp[k][0]):
+            notes.append(f"14번 {row}행 기초 {opening:,.2f} < Остатки 기말 {float(pp[k][0]):,.2f} - 출고가 음수, 확인 필요")
 
-    # 12번 매출채권: 기존 행(AVT 임대) 유지, 새 채권은 빈 행에 추가
+    # 12번 매출채권: Остатки 채권과 양식 행을 맞춤
+    #  - AVT 공장 임대료(АВТОТОР): 같은 금액 월 임대료 행이 몇 달 치인지 맞추고, 모자라면 다음 달 행을 마지막 임대료 행처럼 추가
+    #  - 나머지 채권: 금액이 같은 행은 그대로, 안 맞는 행은 순서대로 금액만 갱신, 남는 채권은 새 행 추가
+    import datetime as _dt
     ar = sec("дебиторская")
-    known = sum(float(b.value(S12, f"F{r}") or 0) for r in range(7, 35) if isinstance(b.value(S12, f"F{r}"), (int, float, str)) and str(b.value(S12, f"F{r}")).replace(".", "", 1).isdigit())
-    first_free = next(r for r in range(7, 35) if b.value(S12, f"F{r}") in (None, ""))
-    for name, rub, fx, cur, _ in ar["rows"]:
-        if name.lower().startswith("итого") or not rub:
+    serial = lambda d: (d - _dt.date(1899, 12, 30)).days
+    trows = []
+    for r in range(7, 35):
+        v = b.value(S12, f"F{r}")
+        try:
+            amt = float(v)
+        except (TypeError, ValueError):
             continue
-        if any(str(b.value(S12, f"C{r}") or "").strip() == name for r in range(7, 35)):
-            continue  # 이미 넣은 채권
-        if "АВТОТОР" in name:
-            if abs(rub - known) > 0.01:
-                notes.append(f"12번 AVT 임대 채권 Остатки {rub:,.2f} ≠ 양식 {known:,.2f} (확인 필요)")
+        trows.append({"r": r, "name": str(b.value(S12, f"C{r}") or "").strip(), "amt": amt, "date": b.value(S12, f"G{r}")})
+    free = max([t["r"] for t in trows] + [6]) + 1
+    items = [(n, float(rub), fx, cur) for n, rub, fx, cur, _ in ar["rows"] if not n.lower().startswith("итого") and rub]
+    avt = [t for t in trows if "AVT" in t["name"].upper()]
+    unit = max({t["amt"] for t in avt}, key=lambda a: sum(1 for t in avt if t["amt"] == a)) if avt else None
+    rent = [t for t in avt if t["amt"] == unit]
+    rest = [t for t in trows if t not in rent]
+
+    def add_row(name, amt, date, like_row, note):
+        nonlocal free
+        r = free
+        free += 1
+        b.set(S12, f"C{r}", name, like=f"C{like_row}")
+        b.set(S12, f"D{r}", "RUB", like=f"D{like_row}")
+        b.set(S12, f"E{r}", f"=$L$1*F{r}", like=f"E{like_row}")
+        b.set(S12, f"F{r}", amt, like=f"F{like_row}")
+        b.set(S12, f"G{r}", serial(date) if date else None, like=f"G{like_row}")
+        b.set(S12, f"L{r}", note, like=f"L{like_row}")
+        return r
+
+    for name, rub, fx, cur in items:
+        if "АВТОТОР" in name and rent:
+            n, have = round(rub / unit), len(rent)
+            if abs(n * unit - rub) > 0.01:
+                notes.append(f"12번 AVT 임대 채권 Остатки {rub:,.2f}가 월 임대료 {unit:,.2f}의 배수가 아님 (확인 필요)")
+            elif n > have:
+                last = max(rent, key=lambda t: t["r"])
+                d = last["date"].date() if hasattr(last["date"], "date") else None
+                for k in range(n - have):
+                    if d:
+                        mm = d.month % 12 + 1
+                        d = d.replace(year=d.year + (mm == 1), month=mm)
+                    r = add_row(last["name"], unit, d, last["r"], b.value(S12, f"L{last['r']}") or "")
+                    notes.append(f"12번 {r}행에 AVT 임대료 {unit:,.0f} 추가 ({d or '날짜 확인 필요'})")
+            elif n < have:
+                notes.append(f"12번 AVT 임대료 행 {have}개인데 Остатки는 {n}달 치 - 회수된 행 정리 필요 (확인 필요)")
             continue
-        r = first_free
-        first_free += 1
-        b.set(S12, f"C{r}", name, like="C11")
-        b.set(S12, f"D{r}", "RUB", like="D11")
-        b.set(S12, f"E{r}", f"=$L$1*F{r}", like="E11")
-        b.set(S12, f"F{r}", rub, like="F11")
-        b.set(S12, f"L{r}", f"{fx:,.2f} {cur}" if fx else "", like="L11")
-        notes.append(f"12번 {r}행에 새 매출채권 추가: {name} {rub:,.2f} RUB - 발생일/비고 확인 필요")
+        hit = next((t for t in rest if abs(t["amt"] - rub) < 0.005), None)
+        if hit:
+            rest.remove(hit)
+            continue
+        cand = next((t for t in rest if t["name"] == name), None) or next((t for t in rest if t["r"] > 0), None)
+        if cand and not ("газ" in name.lower() and "газ" not in cand["name"].lower() and "gas" not in cand["name"].lower()):
+            rest.remove(cand)
+            b.set(S12, f"F{cand['r']}", rub)
+            notes.append(f"12번 {cand['r']}행 금액 변경 {cand['amt']:,.2f} -> {rub:,.2f} ({name})")
+            continue
+        mmyy = re.search(r"(\d\d)/(\d{4})", name)
+        label = f"PCF Gas facility (rent fee) {mmyy.group(0)}" if ("газ" in name.lower() and mmyy) else name
+        like = max(trows, key=lambda t: t["r"])["r"] if trows else 11
+        r = add_row(label, rub, None, like, f"{fx:,.2f} {cur}" if fx else "")
+        notes.append(f"12번 {r}행에 새 매출채권 추가: {label} {rub:,.2f} RUB - 발생일 확인 필요")
+    for t in rest:
+        notes.append(f"12번 {t['r']}행 {t['amt']:,.2f} ({t['name']})는 Остатки에 없음 - 회수됐는지 확인 필요")
 
     # 13번 매입채무 (HDC, YSG): 외화는 그대로, 장부금액(RUB)만 갱신
     ap = sec("кредиторская задолженность")
