@@ -105,8 +105,11 @@ def _put(xml: str, ref: str, value) -> str:
     """셀 값 교체 (서식 유지). 행에 셀이 없으면 열 순서에 맞게 넣음. value None = 빈 칸."""
     col, row = re.fullmatch(r"([A-Z]+)(\d+)", ref).groups()
     rm = re.search(r'<row r="%s"[^>]*?(?:/>|>(.*?)</row>)' % row, xml, re.S)
-    if not rm:
-        raise ValueError(f"행 없음: {row}")
+    if not rm:  # 표 아래 빈 행은 XML에 없음 -> 순서에 맞게 빈 행을 만들어 넣음
+        nxt = next((r for r in re.finditer(r'<row r="(\d+)"', xml) if int(r.group(1)) > int(row)), None)
+        at = nxt.start() if nxt else xml.index("</sheetData>")
+        xml = xml[:at] + f'<row r="{row}"></row>' + xml[at:]
+        rm = re.search(r'<row r="%s"[^>]*?(?:/>|>(.*?)</row>)' % row, xml, re.S)
     row_xml = rm.group(0)
     m = re.search(r'<c r="%s"((?: [^>]*?)?)(/>|>(.*?)</c>)' % ref, row_xml, re.S)
     style = ""
