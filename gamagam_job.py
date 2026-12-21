@@ -29,7 +29,7 @@ FEE_CAT = "은행수수료 - 환전/송금, 기타 수수료"
 
 
 def irina_report(y: int, m: int, tmp: str) -> dict:
-    """'Отчет HAS за MM/YYYY' 최신 메일의 첨부 3개를 저장."""
+    """'Отчет HAS за MM/YYYY' (또는 'Отчет за MM.YYYY HAS') 최신 메일의 첨부 3개를 저장."""
     conn = imaplib.IMAP4_SSL("imap.gmail.com", 993)
     conn.login(os.environ["GMAIL_USER"], os.environ["GMAIL_APP_PASSWORD"])
     conn.select(_imap_quote(gmail_folders(conn)[0]), readonly=True)
@@ -41,7 +41,8 @@ def irina_report(y: int, m: int, tmp: str) -> dict:
         mm = email.message_from_bytes(msg[0][1])
         when = parsedate_to_datetime(mm["Date"])
         subj = str(email.header.make_header(email.header.decode_header(mm["Subject"] or "")))
-        if f"{m:02d}/{y}" not in subj or "отчет" not in subj.lower():
+        # 제목 날짜 표기가 'MM/YYYY'와 'MM.YYYY' 둘 다 옴 (예: 'Отчет за 11.2026 HAS')
+        if not any(f"{m:02d}{sep}{y}" in subj for sep in "/.") or "отчет" not in subj.lower():
             continue
         for part in mm.walk():
             fn = part.get_filename()

@@ -65,7 +65,7 @@ def _mail_attachments(y: int, m: int, gmail_q: str, subj_ok, pick, tmp: str) -> 
 def irina_report(y: int, m: int, tmp: str) -> dict:
     tag = f"{m:02d}/{y}"
     src = _mail_attachments(y, m, f"from:financial@hyauto.ru has:attachment after:{y}/{m:02d}/20",
-                            lambda s: "клд" in s and tag in s and "отчет" in s,
+                            lambda s: "клд" in s and (tag in s or tag.replace("/", ".") in s) and "отчет" in s,
                             lambda f: "monthly" if "monthly" in f else "kld" if "kld" in f else None, tmp)
     missing = {"monthly", "kld"} - set(src)
     if missing:
@@ -76,7 +76,7 @@ def irina_report(y: int, m: int, tmp: str) -> dict:
 def arap_raw(y: int, m: int, tmp: str) -> dict:
     tag = f"{m:02d}/{y}"
     return _mail_attachments(y, m, f"has:attachment filename:xlsx after:{y}/{m:02d}/20",
-                             lambda s: "дебиторка" in s and "клд" in s and tag in s,
+                             lambda s: "дебиторка" in s and "клд" in s and (tag in s or tag.replace("/", ".") in s or f"{calendar.monthrange(y, m)[1]}.{tag.replace('/', '.')}" in s),
                              lambda f: "raw" if f.endswith(".xlsx") else None, tmp)
 
 
