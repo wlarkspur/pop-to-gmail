@@ -280,39 +280,71 @@ def fill_ostatki(b: Book, ost: dict, y: int, m: int) -> list[str]:
             b.set(S13, f"F{r}", fx)
             notes.append(f"13번 {key} 외화금액 변경 {fx:,.2f} (확인 필요)")
 
-    # 9번 단기차입: 대출처별 합계로 대조, 늘어난 만큼만 새 행 추가 (금액 쪼개기는 양식 방식 유지)
+    # 9번 단기차입: 대출처별로 Остатки 대출과 양식 행을 맞춤
+    #  1) 날짜가 같은 행은 같은 대출 -> 금액이 바뀌었으면 그 행 금액만 갱신
+    #  2) 금액이 같은 칸(수식 '=a+b'의 각 숫자 포함)은 같은 대출
+    #  3) 양식 한 행이 여러 대출의 합이면 (예: 1,500,000 = 1,000,000 + 500,000) 같은 대출들
+    #  남은 Остатки 대출은 새 행 추가, 남은 양식 금액은 상환됐을 수 있어 그대로 두고 확인 필요로 알림
     st = sec("задолженность по краткосрочным займам")
     lend = lambda n: "KLD" if ("КЛД" in n or n.upper() == "KLD") else "ELIAS" if ("ЭЛИАС" in n or "ELIAS" in n.upper()) \
-        else "BYUN" if ("Пён" in n or "변용필" in n) else "JSM" if "Чжон" in n else n
-    tmpl, free = {}, None
+        else "BYUN" if ("Пён" in n or "변용필" in n) else "JSM" if ("Чжон" in n or "정석민" in n) else n
+    rows = []  # 양식 행: (행, 대출처, [금액 조각], 날짜, 수식인지)
     for r in range(32, 45):
         v, k = b.value(S9, f"E{r}"), str(b.value(S9, f"K{r}") or "")
         parts = [float(x) for x in re.findall(r"[\d.]+", v)] if isinstance(v, str) and v.startswith("=") else \
             [float(v)] if isinstance(v, (int, float)) or (isinstance(v, str) and v.strip().replace(".", "", 1).isdigit()) else []
         if parts:
-            tmpl.setdefault(lend(k), []).extend(parts)
-        elif free is None:
-            free = r
-    srcs = {}
+            rows.append({"r": r, "who": lend(k), "parts": parts, "date": str(b.value(S9, f"G{r}") or ""),
+                         "formula": isinstance(v, str) and v.startswith("=")})
+    free = max([x["r"] for x in rows] + [31]) + 1  # 표 맨 아래 다음 행부터
+    srcs = []
     for name, rub, *_ in st["rows"]:
         if not name.lower().startswith("итого") and rub:
-            srcs.setdefault(lend(name), []).append((name, float(rub)))
-    for who, loans in sorted(srcs.items(), key=lambda kv: kv[0] not in tmpl):  # 양식에 있던 대출처 먼저
-        have = list(tmpl.get(who, []))
-        if abs(sum(x for _, x in loans) - sum(have)) < 0.01:
+            d = re.search(r"(\d\d)\.(\d\d)\.(\d{4})", name)
+            srcs.append({"name": name, "who": lend(name), "rub": float(rub),
+                         "date": f"{d.group(3)}.{d.group(2)}.{d.group(1)}" if d else ""})
+    left = list(srcs)
+    open_parts = [(x, i) for x in rows for i in range(len(x["parts"]))]  # 아직 대출과 안 맞춘 양식 금액
+    # 1) 같은 날짜
+    for x in rows:
+        if not x["date"] or x["formula"] or len(x["parts"]) != 1:
             continue
-        for name, rub in loans:
-            if rub in have:
-                have.remove(rub)
-                continue
-            date = re.search(r"(\d\d)\.(\d\d)\.(\d{4})", name)
-            b.set(S9, f"E{free}", rub, like="E35")
-            b.set(S9, f"F{free}", 0.01 if who == "KLD" else 0 if "беспроцент" in name else None, like="F35")
-            b.set(S9, f"G{free}", f"{date.group(3)}.{date.group(2)}.{date.group(1)}" if date else None, like="G35")
-            b.set(S9, f"K{free}", {"KLD": "KLD", "ELIAS": "ELIAS RUS", "JSM": "정석민 과장", "BYUN": "변용필 상무"}.get(who, name), like="K35")
-            b.set(S9, f"M{free}", "개인 Loan, 무이자" if "беспроцент" in name else "", like="M36")
-            notes.append(f"9번 {free}행에 새 단기차입 추가: {name} {rub:,.0f} RUB - 만기 확인 필요")
-            free += 1
+        hit = next((sv for sv in left if sv["who"] == x["who"] and sv["date"] == x["date"]), None)
+        if hit:
+            left.remove(hit)
+            open_parts.remove((x, 0))
+            if abs(hit["rub"] - x["parts"][0]) > 0.005:
+                b.set(S9, f"E{x['r']}", hit["rub"])
+                notes.append(f"9번 {x['r']}행 금액 변경 {x['parts'][0]:,.0f} -> {hit['rub']:,.0f} ({hit['name']}, 추가 대출분 반영)")
+    # 2) 같은 금액
+    for sv in list(left):
+        op = next((o for o in open_parts if o[0]["who"] == sv["who"] and abs(o[0]["parts"][o[1]] - sv["rub"]) < 0.005), None)
+        if op:
+            left.remove(sv)
+            open_parts.remove(op)
+    # 3) 한 행 = 여러 대출의 합
+    from itertools import combinations
+    for x in rows:
+        if len(x["parts"]) != 1 or (x, 0) not in open_parts:
+            continue
+        cands = [sv for sv in left if sv["who"] == x["who"]]
+        combo = next((c for n in range(2, min(4, len(cands)) + 1) for c in combinations(cands, n)
+                      if abs(sum(sv["rub"] for sv in c) - x["parts"][0]) < 0.005), None)
+        if combo:
+            for sv in combo:
+                left.remove(sv)
+            open_parts.remove((x, 0))
+    for x, i in open_parts:
+        notes.append(f"9번 {x['r']}행 {x['parts'][i]:,.0f} ({x['who']})는 Остатки에 없음 - 상환됐는지 확인 필요 (행은 그대로 둠)")
+    for sv in left:
+        who = sv["who"]
+        b.set(S9, f"E{free}", sv["rub"], like="E35")
+        b.set(S9, f"F{free}", 0.01 if who == "KLD" else 0 if "беспроцент" in sv["name"] else None, like="F35")
+        b.set(S9, f"G{free}", sv["date"] or None, like="G35")
+        b.set(S9, f"K{free}", {"KLD": "KLD", "ELIAS": "ELIAS RUS", "JSM": "정석민 과장", "BYUN": "변용필 상무"}.get(who, sv["name"]), like="K35")
+        b.set(S9, f"M{free}", "개인 Loan, 무이자" if "беспроцент" in sv["name"] else "", like="M36")
+        notes.append(f"9번 {free}행에 새 단기차입 추가: {sv['name']} {sv['rub']:,.0f} RUB - 금리, 만기 확인 필요")
+        free += 1
     return notes
 
 
