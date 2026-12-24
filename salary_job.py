@@ -191,10 +191,8 @@ def find_pay_file(s, year: int) -> tuple[str, str, bool]:
     if os.environ.get("DRY_RUN") == "1":
         print(f"[시험 실행] 새 파일 생성 생략: {name}")
         return prev[0]["id"], name, True
-    r = s.post(f"{fx_job.API}/{prev[0]['id']}/copy", params={"supportsAllDrives": "true"},
-               json={"name": name, "parents": [PAY_FOLDER_ID]})
-    r.raise_for_status()
-    return r.json()["id"], name, True
+    # 서비스 계정은 드라이브에 새 파일을 못 만듦 (복사도 403) -> 사람(또는 Claude 커넥터)이 미리 만들어 둬야 함
+    raise RuntimeError(f"급여 폴더에 '{name}' 파일이 없음 - 전년 파일을 이 이름으로 복사해 두고 다시 실행 (자동화 계정은 새 파일을 못 만듦)")
 
 
 def main() -> int:
