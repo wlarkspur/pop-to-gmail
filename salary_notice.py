@@ -73,7 +73,8 @@ def build(rates: dict, rate_day: dt.date, pay_day: dt.date) -> list[dict]:
     me, SIGNATURE = escape(c["sender_name"]), c["signature"]
     GROUP, HAS, CHOI = c["group"], c["has"], c["choi"]
     eur = rates["EUR"]
-    group_body = f"""<p {P}>러시아 내 한국 임직원에 대한 ‘{yy}년도 급여 환율을 아래와 같이 송부 드리니 업무에 참고 부탁드립니다.</p>
+    group_body = f"""<p {P}>수신 제위,</p><p {P}>&nbsp;</p><p {P}>안녕하세요, {me}입니다.</p><p {P}>&nbsp;</p>
+<p {P}>러시아 내 한국 임직원에 대한 ‘{yy}년도 급여 환율을 아래와 같이 송부 드리니 업무에 참고 부탁드립니다.</p>
 <p {P}>&nbsp;</p><p {P} align="center">-&nbsp;&nbsp;&nbsp;&nbsp;아&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;래&nbsp;&nbsp;&nbsp;&nbsp;-</p><p {P}>&nbsp;</p>
 <ol style="margin-top:0;font-family:'맑은 고딕','Malgun Gothic',sans-serif;font-size:11pt">
 <li>적용 시점: {yy}년 {pay_day.month}월 {pay_day.day}일 급여(당월 포함 3개월 평균 환율)</li>
