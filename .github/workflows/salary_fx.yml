@@ -1,7 +1,7 @@
 name: 급여환율 (x-rates → 환율!.xls)
 
 on:
-  # 예약 실행은 시계(tick.yml)가 기준일에만 08:00~12:00 30분마다 부름 (자체 schedule은 GitHub 지연으로 엉뚱한 시각에 돌아서 뺌)
+  # 예약 실행은 시계(tick.py)가 기준일에만 08:00~12:00 30분마다 부름 (자체 schedule은 GitHub 지연으로 엉뚱한 시각에 돌아서 뺌)
   workflow_dispatch:
     inputs:
       date:

@@ -94,7 +94,7 @@ def _check_tg(password: str, key: str, ts: str, mac: str) -> bool:
     return hmac.compare_digest(want, (mac or "").lower())
 
 
-RETRY_MAX = 13  # 연결 오류면 5분 간격(시계)으로 최대 12번 자동 재시도 = 약 1시간 (실행할 때마다 다른 서버가 걸림)
+RETRY_MAX = 13  # 연결 오류면 5분 간격(notice_send.yml의 retry)으로 최대 12번 자동 재시도 = 약 1시간 (실행할 때마다 다른 서버가 걸림)
 
 
 def runner_host() -> str:
@@ -147,6 +147,17 @@ def _deliver(n: dict, on_sent=None) -> str:
             return f"발송 중 오류 ({part}, {runner_host()} 서버): {e} - 5분 뒤 다른 실행 서버로 자동 재시도 ({n['retries']}/{RETRY_MAX - 1})"
         n["status"] = "error"
         return f"발송 중 오류 ({part}, {runner_host()} 서버): {e} - 자동 재시도 끝, 다시 승인하면 안 보낸 통만 보냄"
+
+
+def waiting() -> bool:
+    """처리할 것이 있는지 읽기만 함 (30분 시계가 부름). 쓰기는 한 번에 하나만 도는 notice_send만 - 겹쳐 쓰면 보낸 기록이 지워져 중복 발송될 수 있음."""
+    s = fx_job.drive()
+    q = load(s)
+    if any(f["id"] not in q.get("processed", []) for f in _list_confirms(s)):
+        return True
+    # 재시도는 notice_send가 스스로 이어감. 15분 넘게 멈춰 있으면 끊긴 것이라 다시 부름
+    stale = (dt.datetime.now(KLD) - dt.timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M")
+    return q.get("updated", "") < stale and any(n.get("status") == "retry" for n in q.get("notices", []))
 
 
 def process() -> str:
@@ -251,6 +262,9 @@ def process() -> str:
         n["history"].append(f"{_now()} {msg}")
         done.append((n, msg))
     save(s, q, changed)  # 확인 시각은 매번, 변경 시각은 실제로 바뀐 때만
+    if os.environ.get("GITHUB_OUTPUT") and any(n.get("status") == "retry" for n in q["notices"]):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as f:  # notice_send.yml의 retry 단계가 약 5분 뒤 다시 부름
+            f.write("retry=true\n")
     for n, msg in done:
         lines = [f"{n['title']}: {msg}", ""]
         if n["status"] == "sent":
