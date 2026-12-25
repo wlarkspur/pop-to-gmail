@@ -25,7 +25,22 @@ export default {
     ctx.waitUntil(handle(u, env).catch((e) => say(env, "⚠️ 봇 오류: " + (e && e.message ? e.message : e))));
     return new Response("ok");
   },
+  // 시계: 30분마다(wrangler.toml crons) 실행 하나만 부름. 그 실행이 메일을 가져오면서 그 시각에 할 다른 작업도 부름 (tick.py)
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(clock(env));
+  },
 };
+
+async function clock(env) {
+  for (let i = 0; ; i++) {
+    try { return await dispatch(env, "pop2gmail.yml"); } catch (e) {
+      if (i < 2) { await new Promise((r) => setTimeout(r, 10000)); continue; }
+      const h = kldNow().getUTCHours();
+      if (h >= 7 && h < 21) await say(env, "⚠️ 30분 시계가 GitHub 작업을 부르지 못했어요: " + e.message);
+      return;
+    }
+  }
+}
 
 async function tg(env, method, body) {
   const r = await fetch(`https://api.telegram.org/bot${env.TG_TOKEN}/${method}`, {

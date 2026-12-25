@@ -5,3 +5,6 @@ workers_dev = true
 
 [vars]
 GH_REPO = "wlarkspur/pop-to-gmail"
+
+[triggers]
+crons = ["0,30 * * * *"]
